@@ -3,19 +3,23 @@
 import sys
 import time
 
-from PySide6.QtCore import QCameraPermission, QCoreApplication, QPermission, Qt, QThread
-from PySide6.QtGui import QCloseEvent, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtCore import QCameraPermission, QCoreApplication, QPermission, QSizeF, Qt, QThread
+from PySide6.QtGui import QCloseEvent, QGuiApplication, QKeySequence, QResizeEvent, QShortcut
 from PySide6.QtMultimedia import (
     QCamera,
     QMediaCaptureSession,
     QMediaDevices,
     QVideoFrame,
+    QVideoSink,
 )
-from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFrame,
+    QGraphicsScene,
+    QGraphicsView,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -28,6 +32,34 @@ from PySide6.QtWidgets import (
 from headmouse.gui.diagnostics import HeadPositionDiagnostics
 from headmouse.input import MouseControlWorker
 from headmouse.tracking import FaceSample, FaceTrackingWorker, TrackingError, default_model_path
+
+
+class CameraPreview(QGraphicsView):
+    """Display the video with an optional horizontal preview-only flip."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        scene = QGraphicsScene(self)
+        self.setScene(scene)
+        self._video = QGraphicsVideoItem()
+        scene.addItem(self._video)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+
+    def video_sink(self) -> QVideoSink:
+        return self._video.videoSink()
+
+    def set_flipped(self, flipped: bool) -> None:
+        self.resetTransform()
+        if flipped:
+            self.scale(-1, 1)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        size = QSizeF(self.viewport().size())
+        self._video.setSize(size)
+        self.setSceneRect(0, 0, size.width(), size.height())
 
 
 class MainWindow(QMainWindow):
@@ -71,12 +103,12 @@ class MainWindow(QMainWindow):
         preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         preview_layout = QVBoxLayout(preview)
         preview_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._video_widget = QVideoWidget()
+        self._video_widget = CameraPreview()
         self._video_widget.setObjectName("cameraPreview")
         self._video_widget.setMinimumSize(480, 230)
         self._video_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._capture_session.setVideoOutput(self._video_widget)
-        self._video_widget.videoSink().videoFrameChanged.connect(self._on_video_frame)
+        self._capture_session.setVideoSink(self._video_widget.video_sink())
+        self._video_widget.video_sink().videoFrameChanged.connect(self._on_video_frame)
         self._camera_status = QLabel("Select a camera to start the preview.")
         self._camera_status.setObjectName("cameraStatus")
         self._camera_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -149,6 +181,25 @@ class MainWindow(QMainWindow):
         gain_controls.addStretch()
         layout.addLayout(gain_controls)
 
+        filter_controls = QHBoxLayout()
+        filter_label = QLabel("Position filter")
+        self._position_filter = QComboBox()
+        self._position_filter.setObjectName("positionFilter")
+        self._position_filter.addItem("None", "none")
+        self._position_filter.addItem("One Euro", "one_euro")
+        self._position_filter.setToolTip("Smooth tracking samples in position control mode.")
+        filter_label.setBuddy(self._position_filter)
+        filter_controls.addWidget(filter_label)
+        filter_controls.addWidget(self._position_filter)
+        self._flip_preview = QCheckBox("Flip preview horizontally")
+        self._flip_preview.setObjectName("flipPreview")
+        self._flip_preview.setToolTip(
+            "Flip the preview only; tracking and cursor direction stay unchanged."
+        )
+        filter_controls.addWidget(self._flip_preview)
+        filter_controls.addStretch()
+        layout.addLayout(filter_controls)
+
         self._tracking_status = QLabel("Head tracking is off.")
         self._tracking_status.setObjectName("trackingStatus")
         self._tracking_status.setWordWrap(True)
@@ -173,7 +224,7 @@ class MainWindow(QMainWindow):
                 background: #172330; border: 1px solid #344556; border-radius: 14px;
             }
             QLabel#cameraStatus { color: #a7b6c8; font-size: 13px; }
-            QVideoWidget#cameraPreview { background: #101720; }
+            QGraphicsView#cameraPreview { background: #101720; }
             QComboBox, QDoubleSpinBox, QPushButton {
                 background: #263545; color: #edf3fa; border: 1px solid #455a70;
                 border-radius: 8px; padding: 8px 12px;
@@ -189,6 +240,8 @@ class MainWindow(QMainWindow):
         self._gain_control.valueChanged.connect(self._set_cursor_gain)
         self._movement_method.currentIndexChanged.connect(self._on_movement_method_changed)
         self._control_mode.currentIndexChanged.connect(self._on_control_mode_changed)
+        self._position_filter.currentIndexChanged.connect(self._on_position_filter_changed)
+        self._flip_preview.toggled.connect(self._video_widget.set_flipped)
         self._stop_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self._stop_shortcut.activated.connect(self._disable_cursor_control)
         self._media_devices.videoInputsChanged.connect(self._refresh_cameras)
@@ -309,6 +362,7 @@ class MainWindow(QMainWindow):
         cursor_thread = QThread(self)
         cursor_worker = MouseControlWorker(gain=self._gain_control.value())
         cursor_worker.set_position_mode(self._control_mode.currentData() == "position")
+        cursor_worker.set_position_filter(self._position_filter.currentData())
         cursor_worker.moveToThread(cursor_thread)
         cursor_thread.started.connect(cursor_worker.start)
         cursor_worker.statusChanged.connect(self._tracking_status.setText)
@@ -422,6 +476,10 @@ class MainWindow(QMainWindow):
     def _on_control_mode_changed(self) -> None:
         if self._cursor_worker is not None:
             self._cursor_worker.set_position_mode(self._control_mode.currentData() == "position")
+
+    def _on_position_filter_changed(self) -> None:
+        if self._cursor_worker is not None:
+            self._cursor_worker.set_position_filter(self._position_filter.currentData())
 
     @staticmethod
     def _update_screen_area(worker: MouseControlWorker) -> None:

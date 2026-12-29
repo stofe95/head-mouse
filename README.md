@@ -56,6 +56,15 @@ or height. Position mode overrides the physical mouse, so press **Esc** while
 the HeadMouse window is focused to turn cursor control off (this works in both
 modes). Changing mode turns control off but keeps the calibration.
 
+For steadier position control, choose **One Euro** under **Position filter**.
+It smooths tracking samples while adapting to faster movement. **None** is the
+default; the filter does not affect velocity control. The existing position
+output smoothing remains active with either setting.
+
+Select **Flip preview horizontally** to reverse the camera preview. This affects
+only the displayed image, not tracking or cursor direction. Both options remain
+set when tracking restarts and reset when the application closes.
+
 Adjust **Cursor gain** from 0.1× to 100× to change cursor speed (or, in position
 mode, travel distance), including while cursor control is active. The default 1×
 preserves the original velocity response; the maximum cursor velocity still
