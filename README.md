@@ -42,6 +42,10 @@ position, wait for a face to be detected, and select **Calibrate**. Then select
 **Enable cursor control**. Cursor control stops automatically if the face is
 lost or tracking becomes stale. The diagnostic plot shows the detected face
 position, calibrated neutral point, cursor velocity, and per-tick mouse output.
+Adjust **Cursor gain** from 0.1× to 100× to change cursor speed, including while
+cursor control is active. The default 1× preserves the original response; the
+maximum cursor velocity still applies. Gain remains set when tracking is
+restarted, but resets when the application closes.
 To see detailed tracking and cursor-control events in the console, set
 `"log_level": "DEBUG"` in the configuration file.
 Intel macOS uses MediaPipe 0.10.21 and is limited to Python 3.11–3.12;

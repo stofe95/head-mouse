@@ -13,6 +13,7 @@ from PySide6.QtMultimedia import (
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QComboBox,
+    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -111,6 +112,22 @@ class MainWindow(QMainWindow):
         camera_controls.addWidget(self._cursor_button)
         layout.addLayout(camera_controls)
 
+        gain_controls = QHBoxLayout()
+        gain_label = QLabel("Cursor gain")
+        self._gain_control = QDoubleSpinBox()
+        self._gain_control.setObjectName("cursorGain")
+        self._gain_control.setRange(0.1, 100.0)
+        self._gain_control.setDecimals(1)
+        self._gain_control.setSingleStep(0.5)
+        self._gain_control.setSuffix("×")
+        self._gain_control.setValue(1.0)
+        self._gain_control.setToolTip("Increase gain to move the cursor faster.")
+        gain_label.setBuddy(self._gain_control)
+        gain_controls.addWidget(gain_label)
+        gain_controls.addWidget(self._gain_control)
+        gain_controls.addStretch()
+        layout.addLayout(gain_controls)
+
         self._tracking_status = QLabel("Head tracking is off.")
         self._tracking_status.setObjectName("trackingStatus")
         self._tracking_status.setWordWrap(True)
@@ -136,7 +153,7 @@ class MainWindow(QMainWindow):
             }
             QLabel#cameraStatus { color: #a7b6c8; font-size: 13px; }
             QVideoWidget#cameraPreview { background: #101720; }
-            QComboBox, QPushButton {
+            QComboBox, QDoubleSpinBox, QPushButton {
                 background: #263545; color: #edf3fa; border: 1px solid #455a70;
                 border-radius: 8px; padding: 8px 12px;
             }
@@ -148,6 +165,7 @@ class MainWindow(QMainWindow):
         self._tracking_button.clicked.connect(self._toggle_tracking)
         self._calibrate_button.clicked.connect(self._calibrate_cursor)
         self._cursor_button.clicked.connect(self._toggle_cursor_control)
+        self._gain_control.valueChanged.connect(self._set_cursor_gain)
         self._media_devices.videoInputsChanged.connect(self._refresh_cameras)
         self._refresh_cameras()
 
@@ -264,7 +282,7 @@ class MainWindow(QMainWindow):
         self._tracking_worker = worker
 
         cursor_thread = QThread(self)
-        cursor_worker = MouseControlWorker()
+        cursor_worker = MouseControlWorker(gain=self._gain_control.value())
         cursor_worker.moveToThread(cursor_thread)
         cursor_thread.started.connect(cursor_worker.start)
         cursor_worker.statusChanged.connect(self._tracking_status.setText)
@@ -332,6 +350,11 @@ class MainWindow(QMainWindow):
         worker = self._cursor_worker
         if worker is not None:
             worker.calibrate()
+
+    def _set_cursor_gain(self, gain: float) -> None:
+        worker = self._cursor_worker
+        if worker is not None:
+            worker.set_gain(gain)
 
     def _toggle_cursor_control(self) -> None:
         worker = self._cursor_worker
