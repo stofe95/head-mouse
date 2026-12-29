@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 from headmouse.gui.diagnostics import HeadPositionDiagnostics
 from headmouse.gui.main_window import MainWindow
 from headmouse.input import MouseControlWorker
+from headmouse.tracking import FaceSample
 
 
 def test_window_shows_camera_feedback_without_starting_camera():
@@ -71,6 +72,57 @@ def test_gain_changes_live_cursor_output(monkeypatch):
     worker._output_latest()
     assert mouse.moves[-1][0] == 160
     worker.disable()
+    window._cursor_worker = None
+    window.close()
+    app.processEvents()
+
+
+def test_switching_movement_method_stops_and_requires_new_calibration(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    now = [1.0]
+    monkeypatch.setattr("headmouse.input.time.monotonic", lambda: now[0])
+
+    class FakeMouse:
+        def __init__(self):
+            self.moves = []
+
+        def move_relative(self, dx, dy):
+            self.moves.append((dx, dy))
+
+        def release_buttons(self):
+            pass
+
+        def close(self):
+            pass
+
+    mouse = FakeMouse()
+    worker = MouseControlWorker(mouse_input=mouse)
+    window._cursor_worker = worker
+    sample = FaceSample((0.3, 0.4), (0.6, 0.7))
+    window._on_tracking_sample(sample)
+    assert worker.calibrate()
+    assert worker.enable()
+
+    window._movement_method.setCurrentIndex(1)
+    assert not worker.calibrated
+    assert not worker.enable()
+    assert not worker.calibrate()
+    assert window._diagnostics._neutral is None
+
+    window._on_tracking_sample(sample)
+    assert window._diagnostics._position == (0.6, 0.7)
+    assert worker.calibrate()
+    assert window._diagnostics._position != sample.position
+    assert worker.enable()
+    window._on_tracking_sample(FaceSample((0.3, 0.4), (0.9, 0.9)))
+    now[0] += 0.1
+    worker._output_latest()
+    assert mouse.moves[-1][0] > 0
+    assert mouse.moves[-1][1] > 0
+    window._on_tracking_sample(FaceSample((0.3, 0.4), None))
+    assert not window._calibrate_button.isEnabled()
+    assert not worker._enabled
     window._cursor_worker = None
     window.close()
     app.processEvents()

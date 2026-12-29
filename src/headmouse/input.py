@@ -114,6 +114,13 @@ class MouseControlWorker(QObject):
         with self._controller_lock:
             self._controller.settings = replace(self._controller.settings, sensitivity=sensitivity)
 
+    def reset_calibration(self) -> None:
+        self.disable("Movement method changed. Calibrate again before enabling cursor control.")
+        with self._lock:
+            self._latest_pose = None
+        with self._controller_lock:
+            self._controller.reset()
+
     @Slot()
     def start(self) -> None:
         if self._mouse_input is None:

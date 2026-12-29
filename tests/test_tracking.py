@@ -1,5 +1,6 @@
 import io
 import logging
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +25,39 @@ def test_face_position_returns_none_for_incomplete_landmarks():
     assert tracking.face_position([]) is None
 
 
+def test_face_rotation_extracts_yaw_pitch_independent_of_roll_and_translation():
+    yaw, pitch, roll = 0.2, -0.3, 0.4
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cr, sr = math.cos(roll), math.sin(roll)
+    matrix = [
+        [cr * cy, cr * sy * sp - sr * cp, cr * sy * cp + sr * sp, 10],
+        [sr * cy, sr * sy * sp + cr * cp, sr * sy * cp - cr * sp, -20],
+        [-sy, cy * sp, cy * cp, 30],
+        [0, 0, 0, 1],
+    ]
+    assert tracking.face_rotation(matrix) == pytest.approx(
+        (0.5 + yaw / (math.pi / 2), 0.5 + pitch / (math.pi / 2))
+    )
+    assert tracking.face_rotation([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) == (
+        0.5,
+        0.5,
+    )
+
+
+@pytest.mark.parametrize(
+    "matrix",
+    [
+        [],
+        [[0] * 4] * 4,
+        [[float("nan"), 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        [[-1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    ],
+)
+def test_face_rotation_rejects_invalid_matrices(matrix):
+    assert tracking.face_rotation(matrix) is None
+
+
 def test_tracker_processes_rgb_frames_with_monotonic_timestamps(tmp_path, monkeypatch, caplog):
     model_path = tmp_path / "face_landmarker.task"
     model_path.write_bytes(b"model")
@@ -37,7 +71,14 @@ def test_tracker_processes_rgb_frames_with_monotonic_timestamps(tmp_path, monkey
         def detect_for_video(self, image, timestamp_ms):
             images.append(image)
             timestamps.append(timestamp_ms)
-            return SimpleNamespace(face_landmarks=[landmarks])
+            matrices = (
+                [[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]]
+                if len(timestamps) == 1
+                else []
+            )
+            return SimpleNamespace(
+                face_landmarks=[landmarks], facial_transformation_matrixes=matrices
+            )
 
         def close(self):
             pass
@@ -48,8 +89,14 @@ def test_tracker_processes_rgb_frames_with_monotonic_timestamps(tmp_path, monkey
         ImageFormat=SimpleNamespace(SRGB="srgb"),
     )
     tasks_python = SimpleNamespace(BaseOptions=lambda **kwargs: kwargs)
+    options_seen = []
+
+    def options(**kwargs):
+        options_seen.append(kwargs)
+        return kwargs
+
     vision = SimpleNamespace(
-        FaceLandmarkerOptions=lambda **kwargs: kwargs,
+        FaceLandmarkerOptions=options,
         RunningMode=SimpleNamespace(VIDEO="video"),
         FaceLandmarker=SimpleNamespace(
             create_from_options=lambda options: landmarker,
@@ -73,11 +120,12 @@ def test_tracker_processes_rgb_frames_with_monotonic_timestamps(tmp_path, monkey
     frame = QImage(2, 2, QImage.Format.Format_RGB888)
     frame.fill(0)
 
-    assert tracker.detect(frame, 20) == (0.5, 0.5)
-    assert tracker.detect(frame, 19) == (0.5, 0.5)
+    assert tracker.detect(frame, 20) == tracking.FaceSample((0.5, 0.5), (0.5, 0.5))
+    assert tracker.detect(frame, 19) == tracking.FaceSample((0.5, 0.5), None)
     tracker.close()
 
     assert timestamps == [20, 21]
+    assert options_seen[0]["output_facial_transformation_matrixes"] is True
     assert images[0]["image_format"] == "srgb"
     assert images[0]["data"].shape == (2, 2, 3)
     assert "Detected face position x=0.5000 y=0.5000" in caplog.text

@@ -18,6 +18,7 @@ class HeadPositionDiagnostics(QWidget):
         self._neutral: tuple[float, float] | None = None
         self._velocity = (0.0, 0.0)
         self._movement = (0, 0)
+        self._rotation_mode = False
         self.setObjectName("headPositionDiagnostics")
         self.setMinimumHeight(130)
         self.setMaximumHeight(145)
@@ -28,6 +29,11 @@ class HeadPositionDiagnostics(QWidget):
         else:
             self._position = None
         self.update()
+
+    def set_rotation_mode(self, enabled: bool) -> None:
+        self._rotation_mode = enabled
+        self.clear_position()
+        self.clear_neutral()
 
     def clear_position(self) -> None:
         self._position = None
@@ -53,7 +59,12 @@ class HeadPositionDiagnostics(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(Qt.GlobalColor.gray, 1))
-        painter.drawText(0, 16, "HEAD POSITION  ·  normalized camera coordinates")
+        heading = (
+            "HEAD ROTATION  ·  normalized yaw / pitch"
+            if self._rotation_mode
+            else "HEAD POSITION  ·  normalized camera coordinates"
+        )
+        painter.drawText(0, 16, heading)
 
         plot = self.rect().adjusted(12, 27, -12, -38)
         painter.setPen(QPen(Qt.GlobalColor.darkGray, 1))
@@ -88,10 +99,13 @@ class HeadPositionDiagnostics(QWidget):
             painter.setPen(QPen(Qt.GlobalColor.cyan, 2))
             painter.setBrush(Qt.GlobalColor.cyan)
             painter.drawEllipse(point, 4, 4)
-            painter.drawText(point.x() + 8, point.y() + 15, "face")
+            painter.drawText(
+                point.x() + 8, point.y() + 15, "head" if self._rotation_mode else "face"
+            )
 
         status = (
-            f"Face: {self._format_position(self._position)}    "
+            f"{'Rotation' if self._rotation_mode else 'Face'}: "
+            f"{self._format_position(self._position)}    "
             f"Neutral: {self._format_position(self._neutral)}    "
             f"Velocity: {self._velocity[0]:+.0f}, {self._velocity[1]:+.0f} px/s    "
             f"Output: {self._movement[0]:+d}, {self._movement[1]:+d} px/tick"

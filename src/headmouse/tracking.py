@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import importlib
 import logging
+import math
 import os
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -86,6 +88,52 @@ def face_position(landmarks: Sequence[Any]) -> tuple[float, float] | None:
     return ((left_eye.x + right_eye.x) / 2, (left_eye.y + right_eye.y) / 2)
 
 
+def face_rotation(matrix: Any) -> tuple[float, float] | None:
+    """Map yaw and pitch to normalized cursor coordinates from an unmirrored frame."""
+    try:
+        if len(matrix) != 4 or any(len(row) != 4 for row in matrix):
+            return None
+        values = [[float(matrix[row][col]) for col in range(3)] for row in range(3)]
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not all(math.isfinite(value) for row in values for value in row):
+        return None
+    columns = [tuple(values[row][col] for row in range(3)) for col in range(3)]
+    lengths = [math.sqrt(sum(value * value for value in col)) for col in columns]
+    if any(not math.isfinite(length) or length < 1e-6 for length in lengths):
+        return None
+    columns = [
+        tuple(value / length for value in col) for col, length in zip(columns, lengths, strict=True)
+    ]
+    if any(
+        abs(sum(a * b for a, b in zip(columns[i], columns[j], strict=True))) > 0.1
+        for i, j in ((0, 1), (0, 2), (1, 2))
+    ):
+        return None
+    cross = (
+        columns[0][1] * columns[1][2] - columns[0][2] * columns[1][1],
+        columns[0][2] * columns[1][0] - columns[0][0] * columns[1][2],
+        columns[0][0] * columns[1][1] - columns[0][1] * columns[1][0],
+    )
+    if sum(a * b for a, b in zip(cross, columns[2], strict=True)) < 0.9:
+        return None
+    # R = Rz(roll) Ry(yaw) Rx(pitch); MediaPipe uses x right, y up, z toward camera.
+    yaw = math.atan2(-columns[0][2], math.hypot(columns[0][0], columns[0][1]))
+    if abs(math.cos(yaw)) < 1e-6:
+        return None
+    pitch = math.atan2(columns[1][2], columns[2][2])
+    return (
+        min(max(0.5 + yaw / (math.pi / 2), 0.0), 1.0),
+        min(max(0.5 + pitch / (math.pi / 2), 0.0), 1.0),
+    )
+
+
+@dataclass(frozen=True)
+class FaceSample:
+    position: tuple[float, float] | None
+    rotation: tuple[float, float] | None
+
+
 class FaceTracker:
     def __init__(self, model_path: Path) -> None:
         self._model_path = model_path
@@ -109,6 +157,7 @@ class FaceTracker:
                 base_options=tasks_python.BaseOptions(model_asset_path=str(self._model_path)),
                 running_mode=vision.RunningMode.VIDEO,
                 num_faces=1,
+                output_facial_transformation_matrixes=True,
             )
             self._landmarker = vision.FaceLandmarker.create_from_options(options)
         except TrackingError:
@@ -116,7 +165,7 @@ class FaceTracker:
         except Exception as exc:
             raise TrackingError(f"Could not initialize the face tracker: {exc}") from exc
 
-    def detect(self, frame: QImage, timestamp_ms: int) -> tuple[float, float] | None:
+    def detect(self, frame: QImage, timestamp_ms: int) -> FaceSample | None:
         if self._landmarker is None or self._mediapipe is None:
             raise TrackingError("The face tracker is not initialized.")
         if frame.isNull():
@@ -149,7 +198,9 @@ class FaceTracker:
                 position[1],
                 self._last_timestamp_ms,
             )
-        return position
+        matrices = result.facial_transformation_matrixes
+        rotation = face_rotation(matrices[0]) if matrices is not None and len(matrices) else None
+        return FaceSample(position, rotation)
 
     def close(self) -> None:
         if self._landmarker is not None:
@@ -161,7 +212,7 @@ class FaceTrackingWorker(QObject):
     """Processes only the newest frame, keeping inference off the GUI thread."""
 
     statusChanged = Signal(str)
-    positionChanged = Signal(bool, float, float)
+    sampleChanged = Signal(object)
     finished = Signal()
 
     def __init__(self, model_path: Path) -> None:
@@ -217,16 +268,13 @@ class FaceTrackingWorker(QObject):
 
         frame, timestamp_ms = frame_to_process
         try:
-            position = self._tracker.detect(frame, timestamp_ms)
+            sample = self._tracker.detect(frame, timestamp_ms)
         except Exception as exc:
             logger.exception("Face tracking failed while processing a frame")
             self.statusChanged.emit(f"Tracking error: {exc}")
             self._finish()
             return
-        if position is None:
-            self.positionChanged.emit(False, 0.0, 0.0)
-        else:
-            self.positionChanged.emit(True, position[0], position[1])
+        self.sampleChanged.emit(sample)
 
     def _finish(self) -> None:
         if self._finished:

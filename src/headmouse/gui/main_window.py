@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from headmouse.gui.diagnostics import HeadPositionDiagnostics
 from headmouse.input import MouseControlWorker
-from headmouse.tracking import FaceTrackingWorker, TrackingError, default_model_path
+from headmouse.tracking import FaceSample, FaceTrackingWorker, TrackingError, default_model_path
 
 
 class MainWindow(QMainWindow):
@@ -113,6 +113,14 @@ class MainWindow(QMainWindow):
         layout.addLayout(camera_controls)
 
         gain_controls = QHBoxLayout()
+        method_label = QLabel("Movement method")
+        self._movement_method = QComboBox()
+        self._movement_method.setObjectName("movementMethod")
+        self._movement_method.addItem("Face position", "position")
+        self._movement_method.addItem("Head rotation (yaw / pitch)", "rotation")
+        method_label.setBuddy(self._movement_method)
+        gain_controls.addWidget(method_label)
+        gain_controls.addWidget(self._movement_method)
         gain_label = QLabel("Cursor gain")
         self._gain_control = QDoubleSpinBox()
         self._gain_control.setObjectName("cursorGain")
@@ -166,6 +174,7 @@ class MainWindow(QMainWindow):
         self._calibrate_button.clicked.connect(self._calibrate_cursor)
         self._cursor_button.clicked.connect(self._toggle_cursor_control)
         self._gain_control.valueChanged.connect(self._set_cursor_gain)
+        self._movement_method.currentIndexChanged.connect(self._on_movement_method_changed)
         self._media_devices.videoInputsChanged.connect(self._refresh_cameras)
         self._refresh_cameras()
 
@@ -273,7 +282,7 @@ class MainWindow(QMainWindow):
         worker.moveToThread(thread)
         thread.started.connect(worker.start)
         worker.statusChanged.connect(self._tracking_status.setText)
-        worker.positionChanged.connect(self._on_tracking_position)
+        worker.sampleChanged.connect(self._on_tracking_sample)
         worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
         thread.finished.connect(worker.deleteLater)
         thread.finished.connect(self._on_tracking_finished)
@@ -315,25 +324,47 @@ class MainWindow(QMainWindow):
         self._tracking_status.setText("Stopping head tracking…")
         worker.request_stop()
 
-    def _on_tracking_position(self, found: bool, x: float, y: float) -> None:
+    def _on_tracking_sample(self, sample: FaceSample | None) -> None:
         cursor_worker = self._cursor_worker
+        rotation_mode = self._movement_method.currentData() == "rotation"
+        coordinates = (
+            None if sample is None else (sample.rotation if rotation_mode else sample.position)
+        )
         if cursor_worker is not None:
-            cursor_worker.submit_pose(found, x, y)
-        if found:
-            self._diagnostics.set_position(x, y)
-            self._tracking_status.setText(
-                f"Face detected at x={x:.2f}, y={y:.2f} (normalized camera coordinates)."
+            cursor_worker.submit_pose(
+                coordinates is not None,
+                coordinates[0] if coordinates is not None else 0.0,
+                coordinates[1] if coordinates is not None else 0.0,
             )
+        if coordinates is not None:
+            x, y = coordinates
+            self._diagnostics.set_position(x, y)
+            description = (
+                "normalized yaw/pitch" if rotation_mode else "normalized camera coordinates"
+            )
+            self._tracking_status.setText(f"Face detected at x={x:.2f}, y={y:.2f} ({description}).")
             if cursor_worker is not None:
                 self._calibrate_button.setEnabled(True)
                 if cursor_worker.calibrated:
                     self._cursor_button.setEnabled(True)
         else:
             self._diagnostics.clear_position()
-            self._tracking_status.setText("Head tracking is active; no face detected.")
+            message = (
+                "Head tracking is active; head rotation unavailable."
+                if sample is not None and rotation_mode
+                else "Head tracking is active; no face detected."
+            )
+            self._tracking_status.setText(message)
             self._calibrate_button.setEnabled(False)
             if cursor_worker is not None:
-                cursor_worker.disable("Cursor control stopped: no face detected.")
+                cursor_worker.disable("Cursor control stopped: tracking data unavailable.")
+
+    def _on_movement_method_changed(self) -> None:
+        self._diagnostics.set_rotation_mode(self._movement_method.currentData() == "rotation")
+        self._calibrate_button.setEnabled(False)
+        self._cursor_button.setEnabled(False)
+        if self._cursor_worker is not None:
+            self._cursor_worker.reset_calibration()
 
     def _on_tracking_finished(self) -> None:
         self._tracking_worker = None
