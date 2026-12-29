@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from headmouse.gui.diagnostics import HeadPositionDiagnostics
+from headmouse.gui.pong_window import PongWindow
 from headmouse.input import MouseControlWorker
 from headmouse.tracking import FaceSample, FaceTrackingWorker, TrackingError, default_model_path
 
@@ -75,6 +76,9 @@ class MainWindow(QMainWindow):
         self._tracking_worker: FaceTrackingWorker | None = None
         self._cursor_thread: QThread | None = None
         self._cursor_worker: MouseControlWorker | None = None
+        self._game_open = False
+        self._pong = PongWindow(self)
+        self._pong.closed.connect(self._on_game_closed)
 
         root = QWidget()
         root.setObjectName("root")
@@ -198,6 +202,10 @@ class MainWindow(QMainWindow):
         )
         filter_controls.addWidget(self._flip_preview)
         filter_controls.addStretch()
+        self._pong_button = QPushButton("Play Pong")
+        self._pong_button.setObjectName("playPong")
+        self._pong_button.setToolTip("Play Pong with your head. Cursor control is turned off.")
+        filter_controls.addWidget(self._pong_button)
         layout.addLayout(filter_controls)
 
         self._tracking_status = QLabel("Head tracking is off.")
@@ -242,6 +250,7 @@ class MainWindow(QMainWindow):
         self._control_mode.currentIndexChanged.connect(self._on_control_mode_changed)
         self._position_filter.currentIndexChanged.connect(self._on_position_filter_changed)
         self._flip_preview.toggled.connect(self._video_widget.set_flipped)
+        self._pong_button.clicked.connect(self._open_pong)
         self._stop_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self._stop_shortcut.activated.connect(self._disable_cursor_control)
         self._media_devices.videoInputsChanged.connect(self._refresh_cameras)
@@ -408,6 +417,8 @@ class MainWindow(QMainWindow):
                 coordinates[0] if coordinates is not None else 0.0,
                 coordinates[1] if coordinates is not None else 0.0,
             )
+        if self._game_open:
+            self._pong.submit_sample(coordinates)
         if coordinates is not None:
             x, y = coordinates
             self._diagnostics.set_position(x, y)
@@ -418,7 +429,7 @@ class MainWindow(QMainWindow):
             if cursor_worker is not None:
                 self._calibrate_button.setEnabled(True)
                 if cursor_worker.calibrated:
-                    self._cursor_button.setEnabled(True)
+                    self._cursor_button.setEnabled(not self._game_open)
         else:
             self._diagnostics.clear_position()
             message = (
@@ -437,8 +448,25 @@ class MainWindow(QMainWindow):
         self._cursor_button.setEnabled(False)
         if self._cursor_worker is not None:
             self._cursor_worker.reset_calibration()
+        self._pong.reset_input()
+
+    def _open_pong(self) -> None:
+        if self._cursor_button.text() == "Disable cursor control":
+            self._disable_cursor_control()
+        self._game_open = True
+        self._cursor_button.setEnabled(False)
+        self._pong.show()
+        self._pong.raise_()
+        self._pong.activateWindow()
+
+    def _on_game_closed(self) -> None:
+        self._game_open = False
+        self._cursor_button.setEnabled(
+            self._cursor_worker is not None and self._cursor_worker.calibrated
+        )
 
     def _on_tracking_finished(self) -> None:
+        self._pong.submit_sample(None)
         self._tracking_worker = None
         self._tracking_thread = None
         self._tracking_button.setText("Start tracking")
@@ -461,7 +489,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_cursor_control(self) -> None:
         worker = self._cursor_worker
-        if worker is None:
+        if worker is None or self._game_open:
             return
         if self._cursor_button.text() == "Disable cursor control":
             worker.disable()
@@ -502,7 +530,7 @@ class MainWindow(QMainWindow):
         elif state == "calibrated":
             self._cursor_badge.setText("CURSOR CONTROL OFF")
             self._cursor_button.setText("Enable cursor control")
-            self._cursor_button.setEnabled(True)
+            self._cursor_button.setEnabled(not self._game_open)
             self._calibrate_button.setEnabled(True)
         elif state == "unavailable":
             self._cursor_badge.setText("CURSOR CONTROL UNAVAILABLE")
@@ -551,6 +579,7 @@ class MainWindow(QMainWindow):
         self._camera_status.setText(f"Camera error: {error_string}")
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._pong.close()
         self._stop_preview()
         if self._tracking_thread is not None:
             self._tracking_thread.wait()

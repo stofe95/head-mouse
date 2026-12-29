@@ -27,6 +27,14 @@ because the newer release has no Intel macOS wheel. Intel macOS with Python
 be included explicitly and tested in each PyInstaller build; a wheel is not a
 desktop bundle.
 
+## Games
+
+Games live apart from mouse output: the main window forwards the selected
+tracking coordinates to an open game window, which keeps its own neutral point
+and keeps cursor control off. Game rules (`headmouse/games/`) are Qt-free and
+use normalized coordinates, so tests can step them without a camera and one set
+of Pong physics serves both court orientations.
+
 ## Proposed component boundaries
 
 - **Camera:** backend-specific device discovery/opening and a capture worker
