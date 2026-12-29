@@ -1,17 +1,19 @@
 # Architecture and technical decisions
 
-## Phase 1 boundary
+## Current implementation boundary
 
-The application currently contains a Qt shell, a GUI-independent JSON
-configuration reader, and logging. It does not initialize devices or provide
-mouse output. The unavailable states in the UI are intentional, not controls.
-The only runtime dependency is PySide6; pytest, mypy, and Ruff are development
-dependencies, locked with uv. OpenCV, MediaPipe, NumPy, platform input
-libraries, and PyInstaller will be selected and pinned when their respective
-integrations can be tested. Prefer `opencv-python-headless` alongside Qt to
-avoid a second GUI stack. Native libraries and model assets must be included
-explicitly and tested in each PyInstaller build; a wheel is not a desktop
-bundle.
+The application contains a Qt shell, a GUI-independent JSON configuration
+reader, logging, and an opt-in live camera preview using Qt Multimedia. Users
+can refresh and select available cameras; camera permission and device errors
+are shown in the window. Camera capture is stopped when the preview is stopped
+or the window closes. It does not perform face tracking or provide mouse
+output. The unavailable states for tracking and mouse output are intentional,
+not controls. The only runtime dependency is PySide6; pytest, mypy, and Ruff
+are development dependencies, locked with uv. MediaPipe, NumPy, platform
+input libraries, and PyInstaller will be selected and pinned when their
+respective integrations can be tested. Native libraries and model assets must
+be included explicitly and tested in each PyInstaller build; a wheel is not a
+desktop bundle.
 
 ## Proposed component boundaries
 

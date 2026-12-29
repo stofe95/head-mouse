@@ -1,14 +1,19 @@
+from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtWidgets import QApplication, QLabel
 
 from headmouse.gui.main_window import MainWindow
 
 
-def test_window_reports_safe_unavailable_state():
+def test_window_shows_camera_feedback_without_starting_camera():
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
     labels = [label.text() for label in window.findChildren(QLabel)]
     assert "CURSOR CONTROL OFF" in labels
     assert any("Mouse output unavailable" in label for label in labels)
+    assert window._camera_selector.count() == len(QMediaDevices.videoInputs())
+    assert window._camera is None
+    assert window._preview_button.text() == "Start preview"
+    assert window._preview_button.isEnabled() == bool(QMediaDevices.videoInputs())
     window.show()
     app.processEvents()
     assert window.isVisible()
