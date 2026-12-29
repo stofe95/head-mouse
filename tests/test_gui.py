@@ -10,7 +10,7 @@ def test_window_shows_camera_feedback_without_starting_camera():
     labels = [label.text() for label in window.findChildren(QLabel)]
     assert "CURSOR CONTROL OFF" in labels
     assert any("Head tracking available" in label for label in labels)
-    assert any("Mouse output unavailable" in label for label in labels)
+    assert any("Mouse output opt-in" in label for label in labels)
     assert window._camera_selector.count() == len(QMediaDevices.videoInputs())
     assert window._camera is None
     assert window._preview_button.text() == "Start preview"

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from headmouse.input import MouseControlWorker
 from headmouse.tracking import FaceTrackingWorker, TrackingError, default_model_path
 
 
@@ -37,6 +38,8 @@ class MainWindow(QMainWindow):
         self._media_devices = QMediaDevices(self)
         self._tracking_thread: QThread | None = None
         self._tracking_worker: FaceTrackingWorker | None = None
+        self._cursor_thread: QThread | None = None
+        self._cursor_worker: MouseControlWorker | None = None
 
         root = QWidget()
         root.setObjectName("root")
@@ -56,6 +59,7 @@ class MainWindow(QMainWindow):
         header.addStretch()
         badge = QLabel("CURSOR CONTROL OFF")
         badge.setObjectName("badge")
+        self._cursor_badge = badge
         header.addWidget(badge)
         layout.addLayout(header)
 
@@ -89,10 +93,18 @@ class MainWindow(QMainWindow):
         self._tracking_button = QPushButton("Start tracking")
         self._tracking_button.setObjectName("toggleTracking")
         self._tracking_button.setEnabled(False)
+        self._calibrate_button = QPushButton("Calibrate")
+        self._calibrate_button.setObjectName("calibrateCursor")
+        self._calibrate_button.setEnabled(False)
+        self._cursor_button = QPushButton("Enable cursor control")
+        self._cursor_button.setObjectName("toggleCursorControl")
+        self._cursor_button.setEnabled(False)
         camera_controls.addWidget(self._camera_selector, 1)
         camera_controls.addWidget(self._refresh_button)
         camera_controls.addWidget(self._preview_button)
         camera_controls.addWidget(self._tracking_button)
+        camera_controls.addWidget(self._calibrate_button)
+        camera_controls.addWidget(self._cursor_button)
         layout.addLayout(camera_controls)
 
         self._tracking_status = QLabel("Head tracking is off.")
@@ -100,7 +112,7 @@ class MainWindow(QMainWindow):
         self._tracking_status.setWordWrap(True)
         layout.addWidget(self._tracking_status)
 
-        footer = QLabel("CAMERA PREVIEW  ·  Head tracking available  ·  Mouse output unavailable")
+        footer = QLabel("CAMERA PREVIEW  ·  Head tracking available  ·  Mouse output opt-in")
         footer.setObjectName("muted")
         footer.setWordWrap(True)
         layout.addWidget(footer)
@@ -130,6 +142,8 @@ class MainWindow(QMainWindow):
         self._refresh_button.clicked.connect(self._refresh_cameras)
         self._preview_button.clicked.connect(self._toggle_preview)
         self._tracking_button.clicked.connect(self._toggle_tracking)
+        self._calibrate_button.clicked.connect(self._calibrate_cursor)
+        self._cursor_button.clicked.connect(self._toggle_cursor_control)
         self._media_devices.videoInputsChanged.connect(self._refresh_cameras)
         self._refresh_cameras()
 
@@ -244,12 +258,32 @@ class MainWindow(QMainWindow):
         thread.finished.connect(thread.deleteLater)
         self._tracking_thread = thread
         self._tracking_worker = worker
+
+        cursor_thread = QThread(self)
+        cursor_worker = MouseControlWorker()
+        cursor_worker.moveToThread(cursor_thread)
+        cursor_thread.started.connect(cursor_worker.start)
+        cursor_worker.statusChanged.connect(self._tracking_status.setText)
+        cursor_worker.stateChanged.connect(self._on_cursor_state_changed)
+        cursor_worker.finished.connect(cursor_thread.quit, Qt.ConnectionType.DirectConnection)
+        cursor_thread.finished.connect(cursor_worker.deleteLater)
+        cursor_thread.finished.connect(self._on_cursor_finished)
+        cursor_thread.finished.connect(cursor_thread.deleteLater)
+        self._cursor_thread = cursor_thread
+        self._cursor_worker = cursor_worker
+
         self._tracking_button.setText("Stop tracking")
         self._tracking_button.setEnabled(True)
+        self._calibrate_button.setEnabled(False)
+        self._cursor_button.setEnabled(False)
         self._tracking_status.setText("Starting head tracking…")
+        cursor_thread.start()
         thread.start()
 
     def _stop_tracking(self) -> None:
+        cursor_worker = self._cursor_worker
+        if cursor_worker is not None:
+            cursor_worker.request_stop()
         worker = self._tracking_worker
         if worker is None:
             return
@@ -258,20 +292,76 @@ class MainWindow(QMainWindow):
         worker.request_stop()
 
     def _on_tracking_position(self, found: bool, x: float, y: float) -> None:
+        cursor_worker = self._cursor_worker
+        if cursor_worker is not None:
+            cursor_worker.submit_pose(found, x, y)
         if found:
             self._tracking_status.setText(
                 f"Face detected at x={x:.2f}, y={y:.2f} (normalized camera coordinates)."
             )
+            if cursor_worker is not None:
+                self._calibrate_button.setEnabled(True)
+                if cursor_worker.calibrated:
+                    self._cursor_button.setEnabled(True)
         else:
             self._tracking_status.setText("Head tracking is active; no face detected.")
+            self._calibrate_button.setEnabled(False)
+            if cursor_worker is not None:
+                cursor_worker.disable("Cursor control stopped: no face detected.")
 
     def _on_tracking_finished(self) -> None:
         self._tracking_worker = None
         self._tracking_thread = None
         self._tracking_button.setText("Start tracking")
         self._tracking_button.setEnabled(self._camera is not None and self._camera.isActive())
+        self._calibrate_button.setEnabled(False)
+        self._cursor_button.setEnabled(False)
+        self._cursor_badge.setText("CURSOR CONTROL OFF")
         if self._tracking_status.text() == "Stopping head tracking…":
             self._tracking_status.setText("Head tracking stopped.")
+
+    def _calibrate_cursor(self) -> None:
+        worker = self._cursor_worker
+        if worker is not None:
+            worker.calibrate()
+
+    def _toggle_cursor_control(self) -> None:
+        worker = self._cursor_worker
+        if worker is None:
+            return
+        if self._cursor_button.text() == "Disable cursor control":
+            worker.disable()
+        else:
+            worker.enable()
+
+    def _on_cursor_state_changed(self, state: str) -> None:
+        if state == "enabled":
+            self._cursor_badge.setText("CURSOR CONTROL ON")
+            self._cursor_button.setText("Disable cursor control")
+            self._cursor_button.setEnabled(True)
+            self._calibrate_button.setEnabled(False)
+        elif state == "calibrated":
+            self._cursor_badge.setText("CURSOR CONTROL OFF")
+            self._cursor_button.setText("Enable cursor control")
+            self._cursor_button.setEnabled(True)
+            self._calibrate_button.setEnabled(True)
+        elif state == "unavailable":
+            self._cursor_badge.setText("CURSOR CONTROL UNAVAILABLE")
+            self._cursor_button.setText("Enable cursor control")
+            self._cursor_button.setEnabled(False)
+            self._calibrate_button.setEnabled(False)
+        else:
+            self._cursor_badge.setText("CURSOR CONTROL OFF")
+            self._cursor_button.setText("Enable cursor control")
+            self._cursor_button.setEnabled(False)
+            self._calibrate_button.setEnabled(False)
+
+    def _on_cursor_finished(self) -> None:
+        self._cursor_worker = None
+        self._cursor_thread = None
+        self._calibrate_button.setEnabled(False)
+        self._cursor_button.setEnabled(False)
+        self._cursor_badge.setText("CURSOR CONTROL OFF")
 
     def _on_video_frame(self, frame: QVideoFrame) -> None:
         worker = self._tracking_worker
@@ -302,4 +392,6 @@ class MainWindow(QMainWindow):
         self._stop_preview()
         if self._tracking_thread is not None:
             self._tracking_thread.wait()
+        if self._cursor_thread is not None:
+            self._cursor_thread.wait()
         super().closeEvent(event)

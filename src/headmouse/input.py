@@ -1,0 +1,219 @@
+"""Mouse input backends and the cursor-control output worker."""
+
+from __future__ import annotations
+
+import time
+from threading import Lock
+from typing import Protocol
+
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
+
+from headmouse.control import CursorController
+
+
+class MouseInputError(RuntimeError):
+    """The operating system rejected or could not perform mouse output."""
+
+
+class MouseInput(Protocol):
+    def move_relative(self, dx: int, dy: int) -> None:
+        """Move the cursor by a relative integer offset."""
+
+    def release_buttons(self) -> None:
+        """Release every button held by the input backend."""
+
+    def close(self) -> None:
+        """Release resources and held input."""
+
+
+class PynputMouseInput:
+    """Cross-platform mouse output using pynput."""
+
+    def __init__(self) -> None:
+        try:
+            from pynput import mouse  # type: ignore[import-untyped]
+        except (ImportError, RuntimeError) as exc:
+            raise MouseInputError(
+                "Mouse control is unavailable. Install pynput and use a supported desktop session."
+            ) from exc
+        try:
+            self._controller = mouse.Controller()
+        except Exception as exc:
+            raise MouseInputError(f"Could not initialize mouse output: {exc}") from exc
+        self._held_buttons: set[object] = set()
+        self._mouse = mouse
+
+    def move_relative(self, dx: int, dy: int) -> None:
+        if dx == 0 and dy == 0:
+            return
+        try:
+            x, y = self._controller.position
+            self._controller.position = (x + dx, y + dy)
+        except Exception as exc:
+            raise MouseInputError(f"Could not move the cursor: {exc}") from exc
+
+    def release_buttons(self) -> None:
+        for button in tuple(self._held_buttons):
+            try:
+                self._controller.release(button)
+            except Exception:
+                pass
+            finally:
+                self._held_buttons.discard(button)
+
+    def close(self) -> None:
+        self.release_buttons()
+
+
+class MouseControlWorker(QObject):
+    """Runs a bounded latest-pose loop and fails safe on stale or lost tracking."""
+
+    stateChanged = Signal(str)
+    statusChanged = Signal(str)
+    finished = Signal()
+
+    def __init__(
+        self,
+        mouse_input: MouseInput | None = None,
+        stale_seconds: float = 0.20,
+        output_interval_seconds: float = 0.008,
+    ) -> None:
+        super().__init__()
+        self._lock = Lock()
+        self._controller_lock = Lock()
+        self._controller = CursorController()
+        self._mouse_input = mouse_input
+        self._stale_seconds = stale_seconds
+        self._output_interval_seconds = output_interval_seconds
+        self._latest_pose: tuple[bool, float, float, float] | None = None
+        self._enabled = False
+        self._stop_requested = False
+        self._timer: QTimer | None = None
+        self._last_output_time = time.monotonic()
+        self._mouse_error: str | None = None
+        self._finished = False
+
+    @property
+    def calibrated(self) -> bool:
+        with self._controller_lock:
+            return self._controller.calibrated
+
+    @Slot()
+    def start(self) -> None:
+        if self._mouse_input is None:
+            try:
+                self._mouse_input = PynputMouseInput()
+            except MouseInputError as exc:
+                self.statusChanged.emit(str(exc))
+                self.stateChanged.emit("unavailable")
+                self._finish()
+                return
+
+        self.stateChanged.emit("disabled")
+        self._timer = QTimer(self)
+        self._timer.setInterval(max(4, round(self._output_interval_seconds * 1000)))
+        self._timer.timeout.connect(self._output_latest)
+        self._timer.start()
+
+    def submit_pose(self, found: bool, x: float, y: float) -> None:
+        with self._lock:
+            if self._stop_requested:
+                return
+            self._latest_pose = (found, x, y, time.monotonic())
+
+    def calibrate(self) -> bool:
+        with self._lock:
+            pose = self._latest_pose
+        if pose is None or not pose[0]:
+            self.statusChanged.emit(
+                "Move the head to the desired neutral position, then calibrate."
+            )
+            return False
+        with self._controller_lock:
+            try:
+                self._controller.calibrate(pose[1], pose[2])
+            except ValueError as exc:
+                self.statusChanged.emit(str(exc))
+                return False
+        self.statusChanged.emit("Neutral position calibrated. Cursor control is still off.")
+        self.stateChanged.emit("calibrated")
+        return True
+
+    def enable(self) -> bool:
+        with self._controller_lock:
+            calibrated = self._controller.calibrated
+        if not calibrated:
+            self.statusChanged.emit(
+                "Calibrate the neutral head position before enabling cursor control."
+            )
+            return False
+        with self._lock:
+            self._enabled = True
+        self.statusChanged.emit("Cursor control is on.")
+        self.stateChanged.emit("enabled")
+        return True
+
+    def disable(self, reason: str = "Cursor control disabled.") -> None:
+        with self._lock:
+            self._enabled = False
+        with self._controller_lock:
+            self._controller.stop()
+        if self._mouse_input is not None:
+            try:
+                self._mouse_input.release_buttons()
+            except MouseInputError as exc:
+                reason = f"{reason} {exc}"
+        self.statusChanged.emit(reason)
+        self.stateChanged.emit("disabled")
+
+    def request_stop(self) -> None:
+        with self._lock:
+            self._stop_requested = True
+        self.disable("Cursor control stopped.")
+        self._finish()
+
+    @Slot()
+    def _output_latest(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            pose = self._latest_pose
+            stop_requested = self._stop_requested
+            enabled = self._enabled
+        if stop_requested:
+            self._finish()
+            return
+        if not enabled:
+            return
+        if pose is None or not pose[0] or now - pose[3] > self._stale_seconds:
+            self.disable("Cursor control stopped: tracking is lost or stale.")
+            return
+
+        elapsed = min(now - self._last_output_time, 0.1)
+        self._last_output_time = now
+        with self._controller_lock:
+            vx, vy = self._controller.update(pose[1], pose[2], elapsed)
+        dx = round(vx * elapsed)
+        dy = round(vy * elapsed)
+        if dx == 0 and dy == 0:
+            return
+        try:
+            if self._mouse_input is None:
+                raise MouseInputError("Mouse output is unavailable.")
+            self._mouse_input.move_relative(dx, dy)
+        except MouseInputError as exc:
+            self._mouse_error = str(exc)
+            self.disable(f"Cursor control stopped: {exc}")
+            self._finish()
+
+    def _finish(self) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        if self._timer is not None:
+            self._timer.stop()
+        if self._mouse_input is not None:
+            try:
+                self._mouse_input.close()
+            except MouseInputError as exc:
+                self.statusChanged.emit(f"Mouse output cleanup error: {exc}")
+        self.finished.emit()
