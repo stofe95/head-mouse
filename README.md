@@ -1,10 +1,9 @@
 # HeadMouse
 
 HeadMouse is a planned camera-based head-controlled mouse for Windows, Linux,
-and macOS. **This repository currently implements Phase 1 only**: a desktop
-application shell, configuration and logging infrastructure, and development
-tooling. It does not access a camera, perform tracking, or send mouse input.
-Cursor control is unavailable and cannot be enabled in this version.
+and macOS. The application currently provides a desktop shell and live camera
+preview, with configuration and logging infrastructure. Face tracking and
+mouse input are not implemented; cursor control cannot be enabled.
 
 ## Requirements
 
@@ -46,10 +45,10 @@ uv run --locked pytest
 
 ## Roadmap and platform considerations
 
-The next phases add camera acquisition and MediaPipe tracking, synthetic
-pose-driven cursor simulation, and finally platform-specific mouse backends.
-No model is bundled or downloaded yet. Packaging with PyInstaller is planned
-after the camera and model dependencies are integrated and verified.
+The next phases add MediaPipe face tracking, synthetic pose-driven cursor
+simulation, and finally platform-specific mouse backends. No model is bundled
+or downloaded yet. Packaging with PyInstaller is planned after the tracking
+and model dependencies are integrated and verified.
 
 Mouse injection has different permission and session requirements across
 platforms; in particular, macOS Accessibility authorization and Linux
