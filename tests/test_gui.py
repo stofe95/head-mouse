@@ -77,6 +77,58 @@ def test_gain_changes_live_cursor_output(monkeypatch):
     app.processEvents()
 
 
+def test_position_mode_moves_to_screen_position_and_escape_stops(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    now = [1.0]
+    monkeypatch.setattr("headmouse.input.time.monotonic", lambda: now[0])
+
+    class FakeMouse:
+        def __init__(self):
+            self.positions = []
+
+        def move_absolute(self, x, y):
+            self.positions.append((x, y))
+
+        def release_buttons(self):
+            pass
+
+        def close(self):
+            pass
+
+    mouse = FakeMouse()
+    worker = MouseControlWorker(mouse_input=mouse)
+    worker.set_screen_area(100, 50, 1001, 501)
+    window._cursor_worker = worker
+    window._control_mode.setCurrentIndex(1)
+    worker.submit_pose(True, 0.5, 0.5)
+    assert worker.calibrate()
+    assert worker.enable()
+
+    for _ in range(2):
+        now[0] += 0.1
+        worker.submit_pose(True, 0.5, 0.5)
+        worker._output_latest()
+    assert mouse.positions == [(600, 300)]
+
+    worker.disable()
+    assert worker.enable()
+    worker.submit_pose(True, 1.0, 0.0)
+    now[0] += 0.1
+    worker._output_latest()
+    assert mouse.positions[-1] == (1100, 50)
+
+    window._stop_shortcut.activated.emit()
+    assert not worker._enabled
+    assert worker.enable()
+    window._control_mode.setCurrentIndex(0)
+    assert not worker._enabled
+    assert worker.calibrated
+    window._cursor_worker = None
+    window.close()
+    app.processEvents()
+
+
 def test_switching_movement_method_stops_and_requires_new_calibration(monkeypatch):
     app = QApplication.instance() or QApplication([])
     window = MainWindow()

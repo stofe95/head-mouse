@@ -47,9 +47,19 @@ mouse output. Rotation mode maps yaw to horizontal movement and pitch to
 vertical movement; the plot normalizes approximately -45 to +45 degrees to
 0–1 on each axis. Changing methods stops cursor control and requires a new
 calibration. The selected method resets when the application closes.
-Adjust **Cursor gain** from 0.1× to 100× to change cursor speed, including while
-cursor control is active. The default 1× preserves the original response; the
-maximum cursor velocity still applies. Gain remains set when tracking is
+
+**Control mode** chooses how head movement drives the cursor. **Velocity** (the
+default) sets cursor speed from your offset from neutral. **Position** moves the
+cursor to a place on the primary screen: neutral is the screen centre, and at 1×
+gain an offset of one third of the normalized range spans the whole screen width
+or height. Position mode overrides the physical mouse, so press **Esc** while
+the HeadMouse window is focused to turn cursor control off (this works in both
+modes). Changing mode turns control off but keeps the calibration.
+
+Adjust **Cursor gain** from 0.1× to 100× to change cursor speed (or, in position
+mode, travel distance), including while cursor control is active. The default 1×
+preserves the original velocity response; the maximum cursor velocity still
+applies in velocity mode. Gain remains set when tracking is
 restarted, but resets when the application closes.
 To see detailed tracking and cursor-control events in the console, set
 `"log_level": "DEBUG"` in the configuration file.

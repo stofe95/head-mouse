@@ -24,6 +24,9 @@ class MouseInput(Protocol):
     def move_relative(self, dx: int, dy: int) -> None:
         """Move the cursor by a relative integer offset."""
 
+    def move_absolute(self, x: int, y: int) -> None:
+        """Move the cursor to a desktop position."""
+
     def release_buttons(self) -> None:
         """Release every button held by the input backend."""
 
@@ -57,6 +60,12 @@ class PynputMouseInput:
         except Exception as exc:
             raise MouseInputError(f"Could not move the cursor: {exc}") from exc
 
+    def move_absolute(self, x: int, y: int) -> None:
+        try:
+            self._controller.position = (x, y)
+        except Exception as exc:
+            raise MouseInputError(f"Could not move the cursor: {exc}") from exc
+
     def release_buttons(self) -> None:
         for button in tuple(self._held_buttons):
             try:
@@ -77,6 +86,7 @@ class MouseControlWorker(QObject):
     statusChanged = Signal(str)
     calibrationChanged = Signal(float, float)
     cursorDiagnosticsChanged = Signal(float, float, int, int)
+    cursorTargetChanged = Signal(int, int)
     finished = Signal()
 
     def __init__(
@@ -90,6 +100,9 @@ class MouseControlWorker(QObject):
         self._lock = Lock()
         self._controller_lock = Lock()
         self._controller = CursorController()
+        self._position_mode = False
+        self._screen_area: tuple[int, int, int, int] | None = None
+        self._last_target: tuple[int, int] | None = None
         self.set_gain(gain)
         self._mouse_input = mouse_input
         self._stale_seconds = stale_seconds
@@ -112,7 +125,22 @@ class MouseControlWorker(QObject):
         if not math.isfinite(sensitivity) or gain <= 0:
             raise ValueError("Cursor gain must be positive and produce a finite sensitivity.")
         with self._controller_lock:
-            self._controller.settings = replace(self._controller.settings, sensitivity=sensitivity)
+            self._controller.settings = replace(
+                self._controller.settings,
+                sensitivity=sensitivity,
+                position_scale=CursorSettings().position_scale * gain,
+            )
+
+    def set_position_mode(self, enabled: bool) -> None:
+        """Select position control (True) or velocity control; turns cursor control off."""
+        if enabled == self._position_mode:
+            return
+        self.disable("Control mode changed. Enable cursor control to continue.")
+        self._position_mode = enabled
+
+    def set_screen_area(self, left: int, top: int, width: int, height: int) -> None:
+        """Set the desktop rectangle, in mouse coordinates, used by position control."""
+        self._screen_area = (left, top, width, height)
 
     def reset_calibration(self) -> None:
         self.disable("Movement method changed. Calibrate again before enabling cursor control.")
@@ -174,6 +202,12 @@ class MouseControlWorker(QObject):
                 "Calibrate the neutral head position before enabling cursor control."
             )
             return False
+        if self._position_mode and self._screen_area is None:
+            self.statusChanged.emit("Position control needs a screen, but none was detected.")
+            return False
+        with self._controller_lock:
+            self._controller.stop()
+        self._last_target = None
         with self._lock:
             self._enabled = True
         logger.info("Cursor control enabled")
@@ -221,6 +255,9 @@ class MouseControlWorker(QObject):
 
         elapsed = min(now - self._last_output_time, 0.1)
         self._last_output_time = now
+        if self._position_mode:
+            self._output_position(pose[1], pose[2], elapsed)
+            return
         with self._controller_lock:
             vx, vy = self._controller.update(pose[1], pose[2], elapsed)
         dx = round(vx * elapsed)
@@ -242,10 +279,32 @@ class MouseControlWorker(QObject):
                 dy,
             )
         except MouseInputError as exc:
-            self._mouse_error = str(exc)
-            logger.exception("Mouse output failed")
-            self.disable(f"Cursor control stopped: {exc}")
-            self._finish()
+            self._fail_output(exc)
+
+    def _output_position(self, x: float, y: float, elapsed: float) -> None:
+        with self._controller_lock:
+            target = self._controller.target(x, y, elapsed)
+        if target is None or self._screen_area is None:
+            return
+        left, top, width, height = self._screen_area
+        pixel = (left + round(target[0] * (width - 1)), top + round(target[1] * (height - 1)))
+        self.cursorTargetChanged.emit(*pixel)
+        if pixel == self._last_target:
+            return
+        try:
+            if self._mouse_input is None:
+                raise MouseInputError("Mouse output is unavailable.")
+            self._mouse_input.move_absolute(*pixel)
+            self._last_target = pixel
+            logger.debug("Cursor output pose=(%.4f, %.4f) position=(%d, %d) px", x, y, *pixel)
+        except MouseInputError as exc:
+            self._fail_output(exc)
+
+    def _fail_output(self, exc: MouseInputError) -> None:
+        self._mouse_error = str(exc)
+        logger.error("Mouse output failed", exc_info=exc)
+        self.disable(f"Cursor control stopped: {exc}")
+        self._finish()
 
     def _finish(self) -> None:
         if self._finished:

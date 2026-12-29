@@ -1,4 +1,4 @@
-"""Pure head-pose-to-cursor velocity mapping."""
+"""Pure head-pose-to-cursor velocity and position mapping."""
 
 from __future__ import annotations
 
@@ -12,15 +12,19 @@ class CursorSettings:
     sensitivity: float = 900.0
     smoothing: float = 0.35
     max_velocity: float = 1600.0
+    # Screen widths/heights travelled per unit of normalized head movement.
+    position_scale: float = 3.0
+    position_smoothing_seconds: float = 0.08
 
 
 class CursorController:
-    """Map a calibrated face position to cursor velocity in pixels per second."""
+    """Map a calibrated face position to cursor velocity or screen position."""
 
     def __init__(self, settings: CursorSettings | None = None) -> None:
         self.settings = settings or CursorSettings()
         self._neutral: tuple[float, float] | None = None
         self._filtered_velocity = (0.0, 0.0)
+        self._filtered_target: tuple[float, float] | None = None
 
     @property
     def calibrated(self) -> bool:
@@ -32,11 +36,11 @@ class CursorController:
         if not 0.0 <= x <= 1.0 or not 0.0 <= y <= 1.0:
             raise ValueError("Calibration position must be normalized between 0 and 1.")
         self._neutral = (x, y)
-        self._filtered_velocity = (0.0, 0.0)
+        self.stop()
 
     def reset(self) -> None:
         self._neutral = None
-        self._filtered_velocity = (0.0, 0.0)
+        self.stop()
 
     def update(self, x: float, y: float, elapsed_seconds: float) -> tuple[float, float]:
         del elapsed_seconds
@@ -60,8 +64,26 @@ class CursorController:
         vy = min(max(vy, -limit), limit)
         return (vx, vy)
 
+    def target(self, x: float, y: float, elapsed_seconds: float) -> tuple[float, float] | None:
+        """Return the screen position as 0-1 fractions, with neutral at the center."""
+        if self._neutral is None or not math.isfinite(x) or not math.isfinite(y):
+            return None
+
+        scale = max(0.0, self.settings.position_scale)
+        tx = min(max(0.5 + (x - self._neutral[0]) * scale, 0.0), 1.0)
+        ty = min(max(0.5 + (y - self._neutral[1]) * scale, 0.0), 1.0)
+
+        time_constant = self.settings.position_smoothing_seconds
+        if self._filtered_target is not None and time_constant > 0.0:
+            keep = math.exp(-max(elapsed_seconds, 0.0) / time_constant)
+            tx = keep * self._filtered_target[0] + (1.0 - keep) * tx
+            ty = keep * self._filtered_target[1] + (1.0 - keep) * ty
+        self._filtered_target = (tx, ty)
+        return (tx, ty)
+
     def stop(self) -> tuple[float, float]:
         self._filtered_velocity = (0.0, 0.0)
+        self._filtered_target = None
         return (0.0, 0.0)
 
     def _axis_velocity(self, distance: float) -> float:

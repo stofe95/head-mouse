@@ -14,7 +14,9 @@ moving right and positive pitch moving down; angles are normalized with ±45°
 mapped to 0–1 and clamped. These are model estimates, not calibrated physical
 measurements. The cursor controller maps the selected coordinates relative to
 a user-calibrated neutral point using a dead zone,
-response curve, smoothing and velocity limit. Camera capture, tracking and
+response curve, smoothing and velocity limit. Alternatively, position control
+maps the offset linearly to an absolute primary-screen location (neutral at the
+centre) with time-based smoothing and no dead zone. Camera capture, tracking and
 cursor output stop when the preview stops or the window closes. The model is
 downloaded on first use from the LiteRT Community
 Face Landmarker repository and cached in the platform's application data

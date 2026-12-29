@@ -18,6 +18,7 @@ class HeadPositionDiagnostics(QWidget):
         self._neutral: tuple[float, float] | None = None
         self._velocity = (0.0, 0.0)
         self._movement = (0, 0)
+        self._target: tuple[int, int] | None = None
         self._rotation_mode = False
         self.setObjectName("headPositionDiagnostics")
         self.setMinimumHeight(130)
@@ -39,6 +40,7 @@ class HeadPositionDiagnostics(QWidget):
         self._position = None
         self._velocity = (0.0, 0.0)
         self._movement = (0, 0)
+        self._target = None
         self.update()
 
     def set_neutral(self, x: float, y: float) -> None:
@@ -52,6 +54,11 @@ class HeadPositionDiagnostics(QWidget):
     def set_cursor_output(self, vx: float, vy: float, dx: int, dy: int) -> None:
         self._velocity = (vx, vy)
         self._movement = (dx, dy)
+        self._target = None
+        self.update()
+
+    def set_cursor_target(self, x: int, y: int) -> None:
+        self._target = (x, y)
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -103,12 +110,17 @@ class HeadPositionDiagnostics(QWidget):
                 point.x() + 8, point.y() + 15, "head" if self._rotation_mode else "face"
             )
 
+        output = (
+            f"Velocity: {self._velocity[0]:+.0f}, {self._velocity[1]:+.0f} px/s    "
+            f"Output: {self._movement[0]:+d}, {self._movement[1]:+d} px/tick"
+            if self._target is None
+            else f"Target: {self._target[0]}, {self._target[1]} px"
+        )
         status = (
             f"{'Rotation' if self._rotation_mode else 'Face'}: "
             f"{self._format_position(self._position)}    "
             f"Neutral: {self._format_position(self._neutral)}    "
-            f"Velocity: {self._velocity[0]:+.0f}, {self._velocity[1]:+.0f} px/s    "
-            f"Output: {self._movement[0]:+d}, {self._movement[1]:+d} px/tick"
+            f"{output}"
         )
         painter.setPen(QPen(Qt.GlobalColor.white, 1))
         painter.drawText(0, self.height() - 7, status)
