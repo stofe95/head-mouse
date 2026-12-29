@@ -1,9 +1,8 @@
 # HeadMouse
 
-HeadMouse is a planned camera-based head-controlled mouse for Windows, Linux,
-and macOS. The application provides a desktop shell, live camera preview, and
-MediaPipe face tracking. Head tracking reports the detected face's normalized
-position; pose-driven cursor control and mouse input are not implemented.
+HeadMouse is a camera-based head-controlled mouse for Windows, Linux, and
+macOS. The application provides live camera preview, MediaPipe face tracking,
+and opt-in cursor control using the head's calibrated neutral position.
 
 ## Requirements
 
@@ -38,8 +37,10 @@ Start the camera preview, then select **Start tracking**. On first use,
 HeadMouse downloads the Face Landmarker model from the official
 [LiteRT Community model repository](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)
 and caches it in the application data directory. An internet connection is
-required for that first download. Tracking runs off the GUI thread and reports
-face position in normalized camera coordinates; it does not move the cursor.
+required for that first download. Hold your head in a comfortable neutral
+position, wait for a face to be detected, and select **Calibrate**. Then select
+**Enable cursor control**. Cursor control stops automatically if the face is
+lost or tracking becomes stale.
 Intel macOS uses MediaPipe 0.10.21 and is limited to Python 3.11–3.12;
 tracking is unavailable on Intel macOS with Python 3.13.
 

@@ -4,12 +4,14 @@
 
 The application contains a Qt shell, a GUI-independent JSON configuration
 reader, logging, an opt-in live camera preview using Qt Multimedia, and
-MediaPipe Face Landmarker tracking. Users can refresh and select available
-cameras; camera permission and device errors are shown in the window. Tracking
-consumes only the latest camera frame on a worker thread and reports the
-normalized center between the eyes. Pose estimation and mouse output are not
-implemented. Camera capture and tracking stop when the preview stops or the
-window closes. The model is downloaded on first use from the LiteRT Community
+MediaPipe Face Landmarker tracking and opt-in mouse output. Users can refresh
+and select available cameras; camera permission and device errors are shown in
+the window. Tracking consumes only the latest camera frame on a worker thread
+and reports the normalized center between the eyes. The cursor controller maps
+this position relative to a user-calibrated neutral point using a dead zone,
+response curve, smoothing and velocity limit. Camera capture, tracking and
+cursor output stop when the preview stops or the window closes. The model is
+downloaded on first use from the LiteRT Community
 Face Landmarker repository and cached in the platform's application data
 directory; an internet connection is therefore required once. The default
 MediaPipe dependency is 1.5.0; Intel macOS uses 0.10.21 for Python 3.11–3.12
