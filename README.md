@@ -40,7 +40,10 @@ and caches it in the application data directory. An internet connection is
 required for that first download. Hold your head in a comfortable neutral
 position, wait for a face to be detected, and select **Calibrate**. Then select
 **Enable cursor control**. Cursor control stops automatically if the face is
-lost or tracking becomes stale.
+lost or tracking becomes stale. The diagnostic plot shows the detected face
+position, calibrated neutral point, cursor velocity, and per-tick mouse output.
+To see detailed tracking and cursor-control events in the console, set
+`"log_level": "DEBUG"` in the configuration file.
 Intel macOS uses MediaPipe 0.10.21 and is limited to Python 3.11–3.12;
 tracking is unavailable on Intel macOS with Python 3.13.
 

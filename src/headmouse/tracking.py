@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import os
 import tempfile
 from collections.abc import Sequence
@@ -21,6 +22,7 @@ MODEL_URL = (
 MODEL_FILENAME = "face_landmarker.task"
 MAX_MODEL_BYTES = 100 * 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 30
+logger = logging.getLogger(__name__)
 
 
 class TrackingError(RuntimeError):
@@ -137,8 +139,17 @@ class FaceTracker:
         self._last_timestamp_ms = max(timestamp_ms, self._last_timestamp_ms + 1)
         result = self._landmarker.detect_for_video(image, self._last_timestamp_ms)
         if not result.face_landmarks:
+            logger.debug("No face detected in frame at %d ms", self._last_timestamp_ms)
             return None
-        return face_position(result.face_landmarks[0])
+        position = face_position(result.face_landmarks[0])
+        if position is not None:
+            logger.debug(
+                "Detected face position x=%.4f y=%.4f at %d ms",
+                position[0],
+                position[1],
+                self._last_timestamp_ms,
+            )
+        return position
 
     def close(self) -> None:
         if self._landmarker is not None:
@@ -173,14 +184,17 @@ class FaceTrackingWorker(QObject):
     @Slot()
     def start(self) -> None:
         self.statusChanged.emit("Preparing head tracking (model download may take a moment)…")
+        logger.info("Starting face tracking")
         try:
             self._tracker.start()
         except TrackingError as exc:
+            logger.exception("Could not start face tracking")
             self.statusChanged.emit(f"Tracking error: {exc}")
             self._finish()
             return
 
         self.statusChanged.emit("Head tracking is active. Looking for a face…")
+        logger.info("Face tracking is active")
         self._timer = QTimer(self)
         self._timer.setInterval(10)
         self._timer.timeout.connect(self._process_latest_frame)
@@ -205,6 +219,7 @@ class FaceTrackingWorker(QObject):
         try:
             position = self._tracker.detect(frame, timestamp_ms)
         except Exception as exc:
+            logger.exception("Face tracking failed while processing a frame")
             self.statusChanged.emit(f"Tracking error: {exc}")
             self._finish()
             return
