@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from headmouse.gui.diagnostics import HeadPositionDiagnostics
 from headmouse.input import MouseControlWorker
 from headmouse.tracking import FaceTrackingWorker, TrackingError, default_model_path
 
@@ -31,8 +32,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("HeadMouse")
-        self.resize(960, 640)
-        self.setMinimumSize(640, 480)
+        self.resize(960, 760)
+        self.setMinimumSize(640, 700)
         self._camera: QCamera | None = None
         self._capture_session = QMediaCaptureSession(self)
         self._media_devices = QMediaDevices(self)
@@ -45,7 +46,7 @@ class MainWindow(QMainWindow):
         root.setObjectName("root")
         layout = QVBoxLayout(root)
         layout.setContentsMargins(32, 28, 32, 28)
-        layout.setSpacing(22)
+        layout.setSpacing(16)
 
         header = QHBoxLayout()
         title_box = QVBoxLayout()
@@ -70,7 +71,7 @@ class MainWindow(QMainWindow):
         preview_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._video_widget = QVideoWidget()
         self._video_widget.setObjectName("cameraPreview")
-        self._video_widget.setMinimumSize(480, 270)
+        self._video_widget.setMinimumSize(480, 230)
         self._video_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._capture_session.setVideoOutput(self._video_widget)
         self._video_widget.videoSink().videoFrameChanged.connect(self._on_video_frame)
@@ -81,6 +82,9 @@ class MainWindow(QMainWindow):
         preview_layout.addWidget(self._video_widget)
         preview_layout.addWidget(self._camera_status)
         layout.addWidget(preview)
+
+        self._diagnostics = HeadPositionDiagnostics()
+        layout.addWidget(self._diagnostics)
 
         camera_controls = QHBoxLayout()
         self._camera_selector = QComboBox()
@@ -265,6 +269,8 @@ class MainWindow(QMainWindow):
         cursor_thread.started.connect(cursor_worker.start)
         cursor_worker.statusChanged.connect(self._tracking_status.setText)
         cursor_worker.stateChanged.connect(self._on_cursor_state_changed)
+        cursor_worker.calibrationChanged.connect(self._diagnostics.set_neutral)
+        cursor_worker.cursorDiagnosticsChanged.connect(self._diagnostics.set_cursor_output)
         cursor_worker.finished.connect(cursor_thread.quit, Qt.ConnectionType.DirectConnection)
         cursor_thread.finished.connect(cursor_worker.deleteLater)
         cursor_thread.finished.connect(self._on_cursor_finished)
@@ -296,6 +302,7 @@ class MainWindow(QMainWindow):
         if cursor_worker is not None:
             cursor_worker.submit_pose(found, x, y)
         if found:
+            self._diagnostics.set_position(x, y)
             self._tracking_status.setText(
                 f"Face detected at x={x:.2f}, y={y:.2f} (normalized camera coordinates)."
             )
@@ -304,6 +311,7 @@ class MainWindow(QMainWindow):
                 if cursor_worker.calibrated:
                     self._cursor_button.setEnabled(True)
         else:
+            self._diagnostics.clear_position()
             self._tracking_status.setText("Head tracking is active; no face detected.")
             self._calibrate_button.setEnabled(False)
             if cursor_worker is not None:
@@ -355,10 +363,13 @@ class MainWindow(QMainWindow):
             self._cursor_button.setText("Enable cursor control")
             self._cursor_button.setEnabled(False)
             self._calibrate_button.setEnabled(False)
+            self._diagnostics.set_cursor_output(0.0, 0.0, 0, 0)
 
     def _on_cursor_finished(self) -> None:
         self._cursor_worker = None
         self._cursor_thread = None
+        self._diagnostics.clear_neutral()
+        self._diagnostics.set_cursor_output(0.0, 0.0, 0, 0)
         self._calibrate_button.setEnabled(False)
         self._cursor_button.setEnabled(False)
         self._cursor_badge.setText("CURSOR CONTROL OFF")

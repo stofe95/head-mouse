@@ -1,4 +1,5 @@
 import io
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -23,7 +24,7 @@ def test_face_position_returns_none_for_incomplete_landmarks():
     assert tracking.face_position([]) is None
 
 
-def test_tracker_processes_rgb_frames_with_monotonic_timestamps(tmp_path, monkeypatch):
+def test_tracker_processes_rgb_frames_with_monotonic_timestamps(tmp_path, monkeypatch, caplog):
     model_path = tmp_path / "face_landmarker.task"
     model_path.write_bytes(b"model")
     landmarks = [SimpleNamespace(x=0.0, y=0.0) for _ in range(264)]
@@ -67,6 +68,7 @@ def test_tracker_processes_rgb_frames_with_monotonic_timestamps(tmp_path, monkey
     )
 
     tracker = tracking.FaceTracker(model_path)
+    caplog.set_level(logging.DEBUG, logger=tracking.__name__)
     tracker.start()
     frame = QImage(2, 2, QImage.Format.Format_RGB888)
     frame.fill(0)
@@ -78,6 +80,7 @@ def test_tracker_processes_rgb_frames_with_monotonic_timestamps(tmp_path, monkey
     assert timestamps == [20, 21]
     assert images[0]["image_format"] == "srgb"
     assert images[0]["data"].shape == (2, 2, 3)
+    assert "Detected face position x=0.5000 y=0.5000" in caplog.text
 
 
 def test_download_model_publishes_file_and_reuses_cache(tmp_path, monkeypatch):

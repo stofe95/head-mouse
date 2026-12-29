@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from threading import Lock
 from typing import Protocol
@@ -9,6 +10,8 @@ from typing import Protocol
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from headmouse.control import CursorController
+
+logger = logging.getLogger(__name__)
 
 
 class MouseInputError(RuntimeError):
@@ -70,6 +73,8 @@ class MouseControlWorker(QObject):
 
     stateChanged = Signal(str)
     statusChanged = Signal(str)
+    calibrationChanged = Signal(float, float)
+    cursorDiagnosticsChanged = Signal(float, float, int, int)
     finished = Signal()
 
     def __init__(
@@ -104,11 +109,13 @@ class MouseControlWorker(QObject):
             try:
                 self._mouse_input = PynputMouseInput()
             except MouseInputError as exc:
+                logger.warning("Mouse output unavailable: %s", exc)
                 self.statusChanged.emit(str(exc))
                 self.stateChanged.emit("unavailable")
                 self._finish()
                 return
 
+        logger.info("Mouse output initialized with %s", type(self._mouse_input).__name__)
         self.stateChanged.emit("disabled")
         self._timer = QTimer(self)
         self._timer.setInterval(max(4, round(self._output_interval_seconds * 1000)))
@@ -135,6 +142,8 @@ class MouseControlWorker(QObject):
             except ValueError as exc:
                 self.statusChanged.emit(str(exc))
                 return False
+        logger.info("Cursor calibrated at x=%.4f y=%.4f", pose[1], pose[2])
+        self.calibrationChanged.emit(pose[1], pose[2])
         self.statusChanged.emit("Neutral position calibrated. Cursor control is still off.")
         self.stateChanged.emit("calibrated")
         return True
@@ -149,13 +158,17 @@ class MouseControlWorker(QObject):
             return False
         with self._lock:
             self._enabled = True
+        logger.info("Cursor control enabled")
         self.statusChanged.emit("Cursor control is on.")
         self.stateChanged.emit("enabled")
         return True
 
     def disable(self, reason: str = "Cursor control disabled.") -> None:
         with self._lock:
+            was_enabled = self._enabled
             self._enabled = False
+        if was_enabled:
+            logger.info("Cursor control disabled: %s", reason)
         with self._controller_lock:
             self._controller.stop()
         if self._mouse_input is not None:
@@ -194,14 +207,25 @@ class MouseControlWorker(QObject):
             vx, vy = self._controller.update(pose[1], pose[2], elapsed)
         dx = round(vx * elapsed)
         dy = round(vy * elapsed)
+        self.cursorDiagnosticsChanged.emit(vx, vy, dx, dy)
         if dx == 0 and dy == 0:
             return
         try:
             if self._mouse_input is None:
                 raise MouseInputError("Mouse output is unavailable.")
             self._mouse_input.move_relative(dx, dy)
+            logger.debug(
+                "Cursor output pose=(%.4f, %.4f) velocity=(%.1f, %.1f) px/s movement=(%d, %d) px",
+                pose[1],
+                pose[2],
+                vx,
+                vy,
+                dx,
+                dy,
+            )
         except MouseInputError as exc:
             self._mouse_error = str(exc)
+            logger.exception("Mouse output failed")
             self.disable(f"Cursor control stopped: {exc}")
             self._finish()
 
