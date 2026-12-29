@@ -181,6 +181,41 @@ def test_switching_movement_method_stops_and_requires_new_calibration(monkeypatc
     app.processEvents()
 
 
+def test_open_game_receives_samples_and_blocks_cursor_control():
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+
+    class FakeMouse:
+        def release_buttons(self):
+            pass
+
+        def close(self):
+            pass
+
+    worker = MouseControlWorker(mouse_input=FakeMouse())
+    worker.stateChanged.connect(window._on_cursor_state_changed)
+    window._cursor_worker = worker
+    sample = FaceSample((0.5, 0.5), (0.5, 0.5))
+    window._on_tracking_sample(sample)
+    assert worker.calibrate()
+    window._toggle_cursor_control()
+    assert worker._enabled
+
+    window._pong_button.click()
+    assert not worker._enabled
+    window._on_tracking_sample(sample)
+    assert window._pong._sample == sample.position
+    assert not window._cursor_button.isEnabled()
+    window._toggle_cursor_control()
+    assert not worker._enabled
+
+    window._pong.close()
+    assert window._cursor_button.isEnabled()
+    window._cursor_worker = None
+    window.close()
+    app.processEvents()
+
+
 def test_preview_flip_and_filter_controls_keep_tracking_coordinates():
     app = QApplication.instance() or QApplication([])
     window = MainWindow()

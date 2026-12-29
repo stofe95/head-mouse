@@ -75,6 +75,27 @@ To see detailed tracking and cursor-control events in the console, set
 Intel macOS uses MediaPipe 0.10.21 and is limited to Python 3.11–3.12;
 tracking is unavailable on Intel macOS with Python 3.13.
 
+## Games
+
+### Pong
+
+Start tracking, then select **Play Pong** to play against the computer (first to
+7 wins). Your mouse is not moved, and cursor control stays off while the game is
+open. Calibration in the main window is not needed.
+
+Choose a court layout:
+
+- **Ball up/down:** your paddle is at the bottom. Move your head left or right.
+- **Ball left/right:** your paddle is on the left. Move or tilt your head up or down.
+
+The game follows **Movement method**: with **Head rotation** selected, turn your
+head (yaw) for the first layout and nod (pitch) for the second. Hold a
+comfortable position and press **Space** to start. That position becomes the
+paddle's center; press **C** to recenter at any time. **R** restarts and **Esc**
+pauses. The game also pauses if your face is lost. You can change difficulty and
+sensitivity, or select **Invert** if the paddle moves the wrong way (some cameras
+mirror their image).
+
 Run the same checks as CI:
 
 ```sh
