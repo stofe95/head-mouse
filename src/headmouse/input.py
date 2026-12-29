@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
+from dataclasses import replace
 from threading import Lock
 from typing import Protocol
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
-from headmouse.control import CursorController
+from headmouse.control import CursorController, CursorSettings
 
 logger = logging.getLogger(__name__)
 
@@ -82,11 +84,13 @@ class MouseControlWorker(QObject):
         mouse_input: MouseInput | None = None,
         stale_seconds: float = 0.20,
         output_interval_seconds: float = 0.008,
+        gain: float = 1.0,
     ) -> None:
         super().__init__()
         self._lock = Lock()
         self._controller_lock = Lock()
         self._controller = CursorController()
+        self.set_gain(gain)
         self._mouse_input = mouse_input
         self._stale_seconds = stale_seconds
         self._output_interval_seconds = output_interval_seconds
@@ -102,6 +106,13 @@ class MouseControlWorker(QObject):
     def calibrated(self) -> bool:
         with self._controller_lock:
             return self._controller.calibrated
+
+    def set_gain(self, gain: float) -> None:
+        sensitivity = CursorSettings().sensitivity * gain
+        if not math.isfinite(sensitivity) or gain <= 0:
+            raise ValueError("Cursor gain must be positive and produce a finite sensitivity.")
+        with self._controller_lock:
+            self._controller.settings = replace(self._controller.settings, sensitivity=sensitivity)
 
     @Slot()
     def start(self) -> None:
