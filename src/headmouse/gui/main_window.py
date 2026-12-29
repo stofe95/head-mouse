@@ -1,9 +1,10 @@
 """The HeadMouse camera preview and tracking window."""
 
+import sys
 import time
 
 from PySide6.QtCore import QCameraPermission, QCoreApplication, QPermission, Qt, QThread
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtMultimedia import (
     QCamera,
     QMediaCaptureSession,
@@ -121,6 +122,18 @@ class MainWindow(QMainWindow):
         method_label.setBuddy(self._movement_method)
         gain_controls.addWidget(method_label)
         gain_controls.addWidget(self._movement_method)
+        mode_label = QLabel("Control mode")
+        self._control_mode = QComboBox()
+        self._control_mode.setObjectName("controlMode")
+        self._control_mode.addItem("Velocity", "velocity")
+        self._control_mode.addItem("Position", "position")
+        self._control_mode.setToolTip(
+            "Velocity: head offset sets cursor speed. "
+            "Position: head offset sets the cursor's place on screen. Esc turns control off."
+        )
+        mode_label.setBuddy(self._control_mode)
+        gain_controls.addWidget(mode_label)
+        gain_controls.addWidget(self._control_mode)
         gain_label = QLabel("Cursor gain")
         self._gain_control = QDoubleSpinBox()
         self._gain_control.setObjectName("cursorGain")
@@ -129,7 +142,7 @@ class MainWindow(QMainWindow):
         self._gain_control.setSingleStep(0.5)
         self._gain_control.setSuffix("×")
         self._gain_control.setValue(1.0)
-        self._gain_control.setToolTip("Increase gain to move the cursor faster.")
+        self._gain_control.setToolTip("Increase gain to move the cursor faster or farther.")
         gain_label.setBuddy(self._gain_control)
         gain_controls.addWidget(gain_label)
         gain_controls.addWidget(self._gain_control)
@@ -175,6 +188,9 @@ class MainWindow(QMainWindow):
         self._cursor_button.clicked.connect(self._toggle_cursor_control)
         self._gain_control.valueChanged.connect(self._set_cursor_gain)
         self._movement_method.currentIndexChanged.connect(self._on_movement_method_changed)
+        self._control_mode.currentIndexChanged.connect(self._on_control_mode_changed)
+        self._stop_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self._stop_shortcut.activated.connect(self._disable_cursor_control)
         self._media_devices.videoInputsChanged.connect(self._refresh_cameras)
         self._refresh_cameras()
 
@@ -292,12 +308,14 @@ class MainWindow(QMainWindow):
 
         cursor_thread = QThread(self)
         cursor_worker = MouseControlWorker(gain=self._gain_control.value())
+        cursor_worker.set_position_mode(self._control_mode.currentData() == "position")
         cursor_worker.moveToThread(cursor_thread)
         cursor_thread.started.connect(cursor_worker.start)
         cursor_worker.statusChanged.connect(self._tracking_status.setText)
         cursor_worker.stateChanged.connect(self._on_cursor_state_changed)
         cursor_worker.calibrationChanged.connect(self._diagnostics.set_neutral)
         cursor_worker.cursorDiagnosticsChanged.connect(self._diagnostics.set_cursor_output)
+        cursor_worker.cursorTargetChanged.connect(self._diagnostics.set_cursor_target)
         cursor_worker.finished.connect(cursor_thread.quit, Qt.ConnectionType.DirectConnection)
         cursor_thread.finished.connect(cursor_worker.deleteLater)
         cursor_thread.finished.connect(self._on_cursor_finished)
@@ -394,7 +412,28 @@ class MainWindow(QMainWindow):
         if self._cursor_button.text() == "Disable cursor control":
             worker.disable()
         else:
+            self._update_screen_area(worker)
             worker.enable()
+
+    def _disable_cursor_control(self) -> None:
+        if self._cursor_worker is not None:
+            self._cursor_worker.disable()
+
+    def _on_control_mode_changed(self) -> None:
+        if self._cursor_worker is not None:
+            self._cursor_worker.set_position_mode(self._control_mode.currentData() == "position")
+
+    @staticmethod
+    def _update_screen_area(worker: MouseControlWorker) -> None:
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        area = screen.geometry()
+        # macOS mouse coordinates are logical points; elsewhere they are physical pixels.
+        ratio = 1.0 if sys.platform == "darwin" else screen.devicePixelRatio()
+        worker.set_screen_area(
+            area.x(), area.y(), round(area.width() * ratio), round(area.height() * ratio)
+        )
 
     def _on_cursor_state_changed(self, state: str) -> None:
         if state == "enabled":
