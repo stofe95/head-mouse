@@ -1,9 +1,9 @@
 # HeadMouse
 
 HeadMouse is a planned camera-based head-controlled mouse for Windows, Linux,
-and macOS. The application currently provides a desktop shell and live camera
-preview, with configuration and logging infrastructure. Face tracking and
-mouse input are not implemented; cursor control cannot be enabled.
+and macOS. The application provides a desktop shell, live camera preview, and
+MediaPipe face tracking. Head tracking reports the detected face's normalized
+position; pose-driven cursor control and mouse input are not implemented.
 
 ## Requirements
 
@@ -34,6 +34,15 @@ Valid levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL`. Missing
 configuration uses defaults; invalid or unreadable configuration is reported
 and prevents startup. Nothing is written automatically.
 
+Start the camera preview, then select **Start tracking**. On first use,
+HeadMouse downloads the Face Landmarker model from the official
+[LiteRT Community model repository](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)
+and caches it in the application data directory. An internet connection is
+required for that first download. Tracking runs off the GUI thread and reports
+face position in normalized camera coordinates; it does not move the cursor.
+Intel macOS uses MediaPipe 0.10.21 and is limited to Python 3.11–3.12;
+tracking is unavailable on Intel macOS with Python 3.13.
+
 Run the same checks as CI:
 
 ```sh
@@ -45,10 +54,9 @@ uv run --locked pytest
 
 ## Roadmap and platform considerations
 
-The next phases add MediaPipe face tracking, synthetic pose-driven cursor
-simulation, and finally platform-specific mouse backends. No model is bundled
-or downloaded yet. Packaging with PyInstaller is planned after the tracking
-and model dependencies are integrated and verified.
+The next phases add synthetic pose-driven cursor simulation and finally
+platform-specific mouse backends. Packaging with PyInstaller is planned after
+the remaining tracking and input integrations are verified.
 
 Mouse injection has different permission and session requirements across
 platforms; in particular, macOS Accessibility authorization and Linux
