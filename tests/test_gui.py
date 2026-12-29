@@ -1,4 +1,5 @@
-from PySide6.QtMultimedia import QMediaDevices
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtMultimedia import QMediaDevices, QVideoFrame
 from PySide6.QtWidgets import QApplication, QLabel
 
 from headmouse.gui.diagnostics import HeadPositionDiagnostics
@@ -175,6 +176,39 @@ def test_switching_movement_method_stops_and_requires_new_calibration(monkeypatc
     window._on_tracking_sample(FaceSample((0.3, 0.4), None))
     assert not window._calibrate_button.isEnabled()
     assert not worker._enabled
+    window._cursor_worker = None
+    window.close()
+    app.processEvents()
+
+
+def test_preview_flip_and_filter_controls_keep_tracking_coordinates():
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    worker = MouseControlWorker()
+    window._cursor_worker = worker
+    window._control_mode.setCurrentIndex(1)
+    window._position_filter.setCurrentIndex(1)
+    assert worker._position_filter is not None
+
+    class FrameReceiver:
+        def __init__(self):
+            self.image = None
+
+        def submit_frame(self, image, timestamp):
+            self.image = image
+
+    receiver = FrameReceiver()
+    window._tracking_worker = receiver
+    image = QImage(2, 1, QImage.Format.Format_RGB32)
+    image.setPixelColor(0, 0, QColor("red"))
+    image.setPixelColor(1, 0, QColor("blue"))
+    window._flip_preview.setChecked(True)
+    assert window._video_widget.transform().m11() == -1
+    window._on_video_frame(QVideoFrame(image))
+    assert receiver.image.pixelColor(0, 0) == QColor("red")
+    window._flip_preview.setChecked(False)
+    assert window._video_widget.transform().m11() == 1
+    window._tracking_worker = None
     window._cursor_worker = None
     window.close()
     app.processEvents()

@@ -12,6 +12,7 @@ from typing import Protocol
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from headmouse.control import CursorController, CursorSettings
+from headmouse.filters import OneEuroFilter, PositionFilter
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,7 @@ class MouseControlWorker(QObject):
         self._controller_lock = Lock()
         self._controller = CursorController()
         self._position_mode = False
+        self._position_filter: PositionFilter | None = None
         self._screen_area: tuple[int, int, int, int] | None = None
         self._last_target: tuple[int, int] | None = None
         self.set_gain(gain)
@@ -136,7 +138,18 @@ class MouseControlWorker(QObject):
         if enabled == self._position_mode:
             return
         self.disable("Control mode changed. Enable cursor control to continue.")
-        self._position_mode = enabled
+        with self._lock:
+            self._position_mode = enabled
+            if self._position_filter is not None:
+                self._position_filter.reset()
+
+    def set_position_filter(self, name: str) -> None:
+        """Select a filter for position-mode tracking samples."""
+        filters: dict[str, type[PositionFilter]] = {"one_euro": OneEuroFilter}
+        if name != "none" and name not in filters:
+            raise ValueError(f"Unknown position filter: {name}")
+        with self._lock:
+            self._position_filter = filters[name]() if name != "none" else None
 
     def set_screen_area(self, left: int, top: int, width: int, height: int) -> None:
         """Set the desktop rectangle, in mouse coordinates, used by position control."""
@@ -172,7 +185,13 @@ class MouseControlWorker(QObject):
         with self._lock:
             if self._stop_requested:
                 return
-            self._latest_pose = (found, x, y, time.monotonic())
+            now = time.monotonic()
+            if self._position_filter is not None:
+                if not found or not math.isfinite(x) or not math.isfinite(y):
+                    self._position_filter.reset()
+                elif self._position_mode:
+                    x, y = self._position_filter.update(x, y, now)
+            self._latest_pose = (found, x, y, now)
 
     def calibrate(self) -> bool:
         with self._lock:
@@ -219,6 +238,8 @@ class MouseControlWorker(QObject):
         with self._lock:
             was_enabled = self._enabled
             self._enabled = False
+            if self._position_filter is not None:
+                self._position_filter.reset()
         if was_enabled:
             logger.info("Cursor control disabled: %s", reason)
         with self._controller_lock:
