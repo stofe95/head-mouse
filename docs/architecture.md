@@ -7,8 +7,13 @@ reader, logging, an opt-in live camera preview using Qt Multimedia, and
 MediaPipe Face Landmarker tracking and opt-in mouse output. Users can refresh
 and select available cameras; camera permission and device errors are shown in
 the window. Tracking consumes only the latest camera frame on a worker thread
-and reports the normalized center between the eyes. The cursor controller maps
-this position relative to a user-calibrated neutral point using a dead zone,
+and reports the normalized center between the eyes and face transformation
+matrix rotation. Users can select position or yaw/pitch control. For unmirrored
+frames, rotation is extracted as Rz(roll) Ry(yaw) Rx(pitch), with positive yaw
+moving right and positive pitch moving down; angles are normalized with ±45°
+mapped to 0–1 and clamped. These are model estimates, not calibrated physical
+measurements. The cursor controller maps the selected coordinates relative to
+a user-calibrated neutral point using a dead zone,
 response curve, smoothing and velocity limit. Camera capture, tracking and
 cursor output stop when the preview stops or the window closes. The model is
 downloaded on first use from the LiteRT Community
@@ -30,10 +35,9 @@ desktop bundle.
   timestamp and explicit detection/tracking status; it has no GUI or input
   dependencies. MediaPipe confidence *thresholds* are not a per-frame
   confidence score. Do not invent a numeric confidence if the result lacks one.
-- **Pose:** validate the model transformation, define coordinate axes and
-  handedness, then calculate orientation and neutral-relative pose. Camera
-  mirroring and Euler rotation order must be explicit and tested against known
-  rotations before labeling yaw/pitch/roll as physical measurements.
+- **Pose:** orientation uses an unmirrored frame and tested Euler rotation
+  order. Validate behavior against controlled head movements and investigate
+  camera-intrinsic assumptions before treating angles as physical measurements.
 - **Control:** a pure, elapsed-time-based velocity mapper with neutral
   calibration, dead zones, response curves, acceleration, filtering,
   inversion and velocity limits. Test it using synthetic samples before

@@ -38,10 +38,15 @@ HeadMouse downloads the Face Landmarker model from the official
 [LiteRT Community model repository](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)
 and caches it in the application data directory. An internet connection is
 required for that first download. Hold your head in a comfortable neutral
-position, wait for a face to be detected, and select **Calibrate**. Then select
+position, choose **Face position** (the default) or **Head rotation (yaw / pitch)**
+under **Movement method**, wait for a face to be detected, and select **Calibrate**. Then select
 **Enable cursor control**. Cursor control stops automatically if the face is
 lost or tracking becomes stale. The diagnostic plot shows the detected face
-position, calibrated neutral point, cursor velocity, and per-tick mouse output.
+position or rotation, calibrated neutral point, cursor velocity, and per-tick
+mouse output. Rotation mode maps yaw to horizontal movement and pitch to
+vertical movement; the plot normalizes approximately -45 to +45 degrees to
+0–1 on each axis. Changing methods stops cursor control and requires a new
+calibration. The selected method resets when the application closes.
 Adjust **Cursor gain** from 0.1× to 100× to change cursor speed, including while
 cursor control is active. The default 1× preserves the original response; the
 maximum cursor velocity still applies. Gain remains set when tracking is
